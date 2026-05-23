@@ -10,11 +10,11 @@
 const fs = require("fs");
 const { locateBundles, relPath } = require("./patch-util");
 
-const TARGET =
-  "function Tq({platform:e,appearance:t,opaqueWindowsEnabled:n,prefersDarkColors:r}){return n&&!Sq(t)&&(e===`darwin`||e===`win32`)?{backgroundColor:r?rq:iq,backgroundMaterial:e===`win32`?`none`:null}:e===`win32`&&!Sq(t)?{backgroundColor:nq,backgroundMaterial:`mica`}:{backgroundColor:nq,backgroundMaterial:null}}";
+const BACKDROP_FN_RE =
+  /function ([A-Za-z0-9_$]+)\(\{platform:([A-Za-z0-9_$]+),appearance:([A-Za-z0-9_$]+),opaqueWindowsEnabled:([A-Za-z0-9_$]+),prefersDarkColors:([A-Za-z0-9_$]+)\}\)\{return \4&&!([A-Za-z0-9_$]+)\(\3\)&&\(\2===`darwin`\|\|\2===`win32`\)\?\{backgroundColor:\5\?([A-Za-z0-9_$]+):([A-Za-z0-9_$]+),backgroundMaterial:\2===`win32`\?`none`:null\}:\2===`win32`&&!\6\(\3\)\?\{backgroundColor:([A-Za-z0-9_$]+),backgroundMaterial:`mica`\}:\{backgroundColor:\9,backgroundMaterial:null\}\}/;
 
-const REPLACEMENT =
-  "function Tq({platform:e,appearance:t,opaqueWindowsEnabled:n,prefersDarkColors:r}){return n&&!Sq(t)&&(e===`darwin`||e===`win32`)?{backgroundColor:r?rq:iq,backgroundMaterial:e===`win32`?`none`:null}:e===`linux`&&!Sq(t)?{backgroundColor:r?rq:iq,backgroundMaterial:null}:e===`win32`&&!Sq(t)?{backgroundColor:nq,backgroundMaterial:`mica`}:{backgroundColor:nq,backgroundMaterial:null}}";
+const PATCHED_BACKDROP_FN_RE =
+  /function ([A-Za-z0-9_$]+)\(\{platform:([A-Za-z0-9_$]+),appearance:([A-Za-z0-9_$]+),opaqueWindowsEnabled:([A-Za-z0-9_$]+),prefersDarkColors:([A-Za-z0-9_$]+)\}\)\{return \4&&!([A-Za-z0-9_$]+)\(\3\)&&\(\2===`darwin`\|\|\2===`win32`\)\?\{backgroundColor:\5\?([A-Za-z0-9_$]+):([A-Za-z0-9_$]+),backgroundMaterial:\2===`win32`\?`none`:null\}:\2===`linux`&&!\6\(\3\)\?\{backgroundColor:\5\?\7:\8,backgroundMaterial:null\}:\2===`win32`&&!\6\(\3\)\?\{backgroundColor:([A-Za-z0-9_$]+),backgroundMaterial:`mica`\}:\{backgroundColor:\9,backgroundMaterial:null\}\}/;
 
 function main() {
   const args = process.argv.slice(2);
@@ -32,27 +32,53 @@ function main() {
   }
 
   let patchedFiles = 0;
+  let handledFiles = 0;
 
   for (const bundle of bundles) {
     const source = fs.readFileSync(bundle.path, "utf-8");
     console.log(`\n-- [${bundle.platform}] ${relPath(bundle.path)}`);
 
-    if (source.includes("e===`linux`&&!Sq(t)?{backgroundColor:r?rq:iq,backgroundMaterial:null}")) {
+    if (PATCHED_BACKDROP_FN_RE.test(source)) {
+      handledFiles++;
       console.log("   [ok] Linux window compatibility already patched");
       continue;
     }
 
-    if (!source.includes(TARGET)) {
+    const match = source.match(BACKDROP_FN_RE);
+    if (!match) {
       console.log("   [!] Window backdrop function signature not found");
       continue;
     }
 
-    fs.writeFileSync(bundle.path, source.replace(TARGET, REPLACEMENT), "utf-8");
+    const [
+      target,
+      fnName,
+      platformVar,
+      appearanceVar,
+      opaqueVar,
+      darkVar,
+      overlayFn,
+      darkBg,
+      lightBg,
+      clearBg,
+    ] = match;
+
+    const replacement =
+      `function ${fnName}({platform:${platformVar},appearance:${appearanceVar},opaqueWindowsEnabled:${opaqueVar},prefersDarkColors:${darkVar}}){return ` +
+      `${opaqueVar}&&!${overlayFn}(${appearanceVar})&&(${platformVar}===\`darwin\`||${platformVar}===\`win32\`)?` +
+      `{backgroundColor:${darkVar}?${darkBg}:${lightBg},backgroundMaterial:${platformVar}===\`win32\`?\`none\`:null}:` +
+      `${platformVar}===\`linux\`&&!${overlayFn}(${appearanceVar})?` +
+      `{backgroundColor:${darkVar}?${darkBg}:${lightBg},backgroundMaterial:null}:` +
+      `${platformVar}===\`win32\`&&!${overlayFn}(${appearanceVar})?` +
+      `{backgroundColor:${clearBg},backgroundMaterial:\`mica\`}:{backgroundColor:${clearBg},backgroundMaterial:null}}`;
+
+    fs.writeFileSync(bundle.path, source.replace(target, replacement), "utf-8");
     patchedFiles++;
+    handledFiles++;
     console.log("   [ok] Linux non-overlay windows now use opaque backgrounds");
   }
 
-  if (patchedFiles === 0) {
+  if (handledFiles === 0) {
     process.exitCode = 1;
   }
 }
