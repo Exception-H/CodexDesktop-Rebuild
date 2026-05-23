@@ -14,6 +14,7 @@ const path = require("path");
 const PATCHES = [
   "patch-i18n.js",
   "patch-copyright.js",
+  "patch-linux-window-compat.js",
   "patch-devtools.js",
   "patch-fast-mode.js",
   "patch-plugin-auth.js",
